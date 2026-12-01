@@ -2,8 +2,8 @@
 
 This Python service is a synthetic educational simulation focused on ambulance dispatch and
 hospital selection. It is not a real emergency dispatch system. API outputs include the
-disclaimer: `Simulation estimate on synthetic data. Not for real dispatch.` Frontend and backend
-integration are not part of this work and will happen later.
+disclaimer: `SIMULATION ESTIMATE — NOT FOR REAL DISPATCH. Simulation estimate on synthetic data.`
+The Express backend and React frontend connect to this service over HTTP and Socket.IO.
 
 ## Setup and commands
 
@@ -101,10 +101,29 @@ Invalid request bodies and invalid graph/entity relationships return HTTP 422. T
 `{"error":"invalid_request"|"invalid_city"|"unknown_node"|"duplicate_id","detail":...}`.
 OpenAPI is generated from the same Pydantic request and response models.
 
+## Stateful lifecycle API
+
+The lifecycle API wraps the same `Simulation` engine used by the console and evaluator. Python
+owns a process-local, UUID-keyed session registry; Node forwards lifecycle operations and does
+not implement a second engine. `POST /simulations` creates a serialized state and accepts
+`automatic_incident_generation` (false by default for API-created sessions). When off, Python
+skips random and scheduled surge arrivals on each tick while continuing to dispatch manually
+added incidents. When on, existing configured generation logic runs each tick. Reset rebuilds
+the engine from the stored configuration and preserves this setting. The
+`/simulations/{id}/start`, `/pause`, `/step`, and `/reset` operations control that engine;
+`GET /simulations/{id}/state` and `/metrics` return snapshots. The API also accepts incidents,
+road traffic or closure updates, and policy evaluations. Exact schemas are documented in
+`/docs` and `app/api/schemas.py`.
+
+Sessions are held in memory and disappear when Python restarts. Start the service from
+`ai-service/` with `uvicorn app.main:app --reload --port 8000`, then run the backend from
+`backend/`.
+
 ## Limitations
 
 - Ambulance and hospital workflows only; fire and police response are not implemented.
 - City, entities and incident generation are synthetic; results are not operational guidance.
 - Busy time/utilization are recorded at tick granularity. Route changes apply at road boundaries.
 - Hungarian tie breaking may depend on SciPy versions when multiple assignments have equal cost.
-- Frontend/backend integration is excluded and will be handled later.
+- Lifecycle sessions are in-memory and intended for development and demonstrations, not
+  durable or multi-worker production deployment.

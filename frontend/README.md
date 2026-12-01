@@ -1,8 +1,7 @@
 # Frontend: React dashboard
 
 React + TypeScript dashboard for the AI Emergency Response & Resource Allocation Simulator.
-**All data is synthetic and every number is a simulation estimate. This is not a real
-emergency dispatch system.**
+**SIMULATION ESTIMATE — NOT FOR REAL DISPATCH. All data is synthetic and educational.**
 
 Stack (from the architecture doc): React 18, TypeScript, Vite, Tailwind CSS, Leaflet +
 OpenStreetMap tiles, Recharts, Socket.IO client, Vitest + Testing Library.
@@ -49,6 +48,10 @@ switching needs no UI changes.
 | `/evaluation` | Compare policies over the same seeds: mean ± SD charts, summary and per-seed tables |
 
 Start / pause / step / reset and policy + seed selection live in the header on every page.
+The header's **Automatic Incident Generation** switch defaults to OFF. OFF runs process only
+incidents created by the user; ON enables Python's configured synthetic arrivals on each tick.
+The selected value applies when **New run** creates a simulation, is shown as the active run
+setting, and is retained by reset. Mock mode follows the same setting.
 
 ## Backend contract
 
@@ -59,7 +62,7 @@ Field names follow the ai-service schemas (`ai-service/app/api/schemas.py`); typ
 
 | Method + path | Body | Returns |
 |---|---|---|
-| `POST /api/simulations` | `Partial<SimulationConfig>` (`policy`, `seed`, `scenario_id`, ...) | `SimulationState` |
+| `POST /api/simulations` | `Partial<SimulationConfig>` (`policy`, `seed`, `automatic_incident_generation`, ...) | `SimulationState` |
 | `POST /api/simulations/:id/start` | none | `SimulationState` |
 | `POST /api/simulations/:id/pause` | none | `SimulationState` |
 | `POST /api/simulations/:id/step` | none | `SimulationState` |
@@ -83,13 +86,14 @@ After connecting, the client emits `simulation:join { simulation_id }` (and
 
 | Event | Payload |
 |---|---|
-| `simulation:state` | full `SimulationState` (replaces the client snapshot) |
+| `simulation:state` | `{ simulation_id, state: SimulationState }` |
 | `simulation:tick` | `{ simulation_id, tick, time_min, status, events? }` |
-| `incident:created`, `incident:updated` | `Incident` |
-| `ambulance:updated` | `Ambulance` (optionally `position`, `route`, `destination_*` for smooth map updates) |
-| `road:updated` | `Road` |
-| `hospital:updated` | `Hospital` |
-| `dispatch:decision` | `DispatchDecision`: the ai-service `DecisionOut` plus `tick`, `policy` and optional `hospital` choice |
+| `incident:created`, `incident:updated` | `{ simulation_id, incident: Incident }` |
+| `ambulance:updated` | `{ simulation_id, ambulance: Ambulance }` |
+| `road:updated` | `{ simulation_id, road: Road }` |
+| `hospital:updated` | `{ simulation_id, hospital: Hospital }` |
+| `dispatch:decision` | `{ simulation_id, decision: DispatchDecision }` |
+| `simulation:error` | `{ simulation_id, error: { code, message } }` |
 
 Sending `simulation:state` every tick is enough; the incremental events are optional
 optimisations.

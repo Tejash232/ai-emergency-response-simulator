@@ -1,140 +1,121 @@
 # Emergency Response Simulator Backend
 
-This is the application-facing Node.js/Express backend. It uses JavaScript ES modules,
-Axios, dotenv, CORS, UUIDs, and in-memory session storage. It does not duplicate the Python
-AI algorithms or simulation engine. This is an educational synthetic-data project, not a
-real dispatch system.
+The Node.js/Express backend provides the application API and Socket.IO transport. Python owns
+the simulation state and all dispatch, routing, hospital selection, and evaluation algorithms.
+All inputs and results use synthetic educational data. **SIMULATION ESTIMATE — NOT FOR REAL
+DISPATCH.**
 
-## Architecture and folder structure
+## Architecture
 
 ```text
-backend/
-  src/
-    app.js
-    server.js
-    config/config.js
-    controllers/          HTTP request handlers
-    middleware/           centralized errors and unknown routes
-    routes/                simulation and incident routes
-    services/              AI HTTP client and in-memory session data
-    utils/                 consistent JSON responses
-  test/                    Node built-in test suite
-  .env.example
-  package.json
+backend/src/
+  app.js, server.js             Express app and HTTP/Socket.IO startup
+  config/config.js              environment configuration
+  controllers/                  request handlers
+  middleware/                   async wrapper, errors, unknown routes
+  routes/                       HTTP route declarations
+  services/                     Axios Python client and session orchestration
+  socket.js                     simulation room join/leave handlers
+  utils/response.js             consistent success/error envelopes
+backend/test/                   Node test suite
 ```
 
-The Express layer validates application requests, stores session metadata and incidents in
-memory, and delegates algorithm recommendations to Python. The data is lost when Node restarts.
-No database is installed or configured.
-
-## Python integration boundary
-
-The Python service currently exposes stateless `GET /health`, `POST /route/plan`,
-`POST /dispatch/assign`, and `POST /hospital/select`. `src/services/aiService.js` uses Axios
-to call these exact URLs and checks response shape, timeout, connection failure, and upstream
-errors. The Node endpoints in this application currently do not synthesize payloads for those
-algorithm endpoints because a session does not yet contain Python-compatible city, fleet,
-hospital, tick, or simulation state.
-
-Python does not expose simulation create/start/pause/step/state/metrics operations. Consequently,
-`POST /api/simulations` creates an isolated Node-side session record and `GET .../state` returns
-that record plus any stored incidents. These are not Python simulation state. The start, pause,
-step, and metrics routes exist but return HTTP 501 `SIMULATION_LIFECYCLE_UNAVAILABLE` for a
-known session. They do not pretend to advance a simulation. Completing those features requires
-Python lifecycle endpoints and a defined session-state contract, plus Node-to-Python calls that
-send the exact schemas described by the Python service.
+Node keeps a UUID-indexed in-memory registry for session ownership and Socket.IO room
+membership. It does not calculate or store authoritative simulation state. Each state-changing
+request is forwarded to the Python lifecycle API; background running sessions are advanced by
+periodic Python `/simulations/:id/step` calls. Restarting either process loses active sessions.
 
 ## Install and run
 
-Requires Node.js 20 or newer. From `backend/`:
+Requires Node.js 20 or newer. In PowerShell, open separate terminals:
 
-```sh
+```powershell
+cd ai-service
+..\.venv\Scripts\Activate.ps1
+uvicorn app.main:app --reload --port 8000
+```
+
+If the Python virtual environment does not exist, create it and install `requirements.txt` first.
+
+```powershell
+cd backend
 npm install
-cp .env.example .env
+Copy-Item .env.example .env
 npm test
 npm start
 ```
 
-On PowerShell, replace `cp` with `Copy-Item .env.example .env`. For reload-on-change use
-`npm run dev`. The service listens on `http://127.0.0.1:5000` by default.
-
-Run the Python service separately from `ai-service/`:
-
-```sh
-uvicorn app.main:app --reload --port 8000
-```
+The backend listens on `http://127.0.0.1:4000` by default. `npm run dev` enables reload.
 
 ## Environment
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `PORT` | `5000` | Express listen port |
-| `AI_SERVICE_URL` | `http://127.0.0.1:8000` | Python AI service base URL |
-| `NODE_ENV` | `development` | Runtime environment label |
-| `AI_SERVICE_TIMEOUT_MS` | `5000` | Axios request timeout |
+| `PORT` | `4000` | Express listen port |
+| `AI_SERVICE_URL` | `http://127.0.0.1:8000` | Python service base URL |
+| `AI_SERVICE_TIMEOUT_MS` | `5000` | Normal Python request timeout |
+| `SIMULATION_TICK_INTERVAL_MS` | `1000` | Interval for Python ticks while a session is running |
+| `NODE_ENV` | `development` | Runtime mode |
 
-Actual `.env` files and secrets are ignored by Git.
+Copy `.env.example` for local configuration. Actual `.env` files and secrets are ignored.
 
-## API
+## HTTP API
 
-All success responses use `{"success":true,"message":"...","data":...}`. Errors use
-`{"success":false,"error":{"code":"...","message":"..."}}`, optionally with `details`.
+Success responses use `{"success":true,"message":"...","data":...}`. Errors use
+`{"success":false,"error":{"code":"...","message":"..."}}` (and may include `details`).
 
-### `GET /api/health`
+| Method and path | Purpose |
+|---|---|
+| `GET /api/health` | Backend and Python health check |
+| `POST /api/simulations` | Create a Python-owned simulation; optional `policy`, `seed`, `automatic_incident_generation`, `scenario_id`, `max_ticks` configuration (automatic generation defaults off) |
+| `POST /api/simulations/:id/start` | Start periodic Python stepping |
+| `POST /api/simulations/:id/pause` | Pause the Python session |
+| `POST /api/simulations/:id/step` | Advance exactly one Python tick |
+| `POST /api/simulations/:id/reset` | Reset the Python session |
+| `GET /api/simulations/:id/state` | Full authoritative state |
+| `GET /api/simulations/:id/metrics` | Current Python metrics |
+| `POST /api/incidents` | Add an incident to a simulation |
+| `PATCH /api/simulations/:id/roads/:roadId` | Change traffic factor or block status |
+| `POST /api/evaluations` | Compare policies over requested seeds and ticks |
 
-Checks Python `GET /health`; returns backend and AI service status and the Python simulation
-disclaimer. If Python is unavailable the endpoint returns 503.
-
-### `POST /api/simulations`
-
-Creates an in-memory session (HTTP 201). Body:
-
-```json
-{"name":"Training run","metadata":{"seed":42}}
-```
-
-`name` is optional (up to 120 characters); `metadata` is an optional object. Response data
-includes a UUID `id`, `status: "created"`, timestamps, empty `incidents`, and an explicit
-`integration.lifecycleConnected: false` marker.
-
-### Simulation session endpoints
-
-- `POST /api/simulations/:id/start`
-- `POST /api/simulations/:id/pause`
-- `POST /api/simulations/:id/step`
-- `GET /api/simulations/:id/state`
-- `GET /api/simulations/:id/metrics`
-
-For example: `GET /api/simulations/96bd1b13-bdda-4e60-904d-c1c9c23768e7/state` returns the
-Node session record, not Python engine state. Lifecycle and metrics calls for existing IDs
-return 501 until Python exposes the required operations. Unknown IDs return 404.
-
-### `POST /api/incidents`
-
-Records an incident in memory (HTTP 201). `simulationId` is optional; when present, the
-incident is attached to that known Node session.
+Example create request:
 
 ```json
-{
-  "simulationId":"96bd1b13-bdda-4e60-904d-c1c9c23768e7",
-  "nodeId":12,
-  "severity":"HIGH",
-  "requiredCapability":"general",
-  "description":"Synthetic training incident"
-}
+{"policy":"baseline","seed":42,"max_ticks":240}
 ```
 
-`nodeId` must be a non-negative integer. Severity is LOW, MEDIUM, HIGH, or CRITICAL;
-capability is general, trauma, cardiac, or pediatric. This stores application metadata only;
-it does not inject an incident into a Python simulation.
+Example incident request:
 
-## Errors and tests
+```json
+{"simulation_id":"<simulation UUID>","node_id":12,"severity":"HIGH","required_capability":"general"}
+```
 
-Common errors include `INVALID_REQUEST` (400), `SIMULATION_NOT_FOUND` (404),
-`ROUTE_NOT_FOUND` (404), `SIMULATION_LIFECYCLE_UNAVAILABLE` (501),
-`AI_SERVICE_UNAVAILABLE` (503), `AI_SERVICE_TIMEOUT` (504), and `INTERNAL_ERROR` (500).
-Client responses never include stack traces.
+Example road update:
 
-Run `npm test` for health, session creation/isolation, invalid IDs, incident validation,
-AI connectivity and exact endpoint payloads, AI timeout/unavailability, malformed AI
-responses, and centralized error handling.
+```json
+{"traffic_factor":1.5,"is_blocked":false}
+```
+
+The response data for simulation endpoints follows the frontend `SimulationState`,
+`SimulationMetrics`, `Incident`, and `Road` interfaces. Invalid data returns 400/422, unknown
+simulation or road IDs return 404, upstream unavailability returns 503, timeout returns 504,
+and malformed Python responses return 502. Stack traces are never sent to clients.
+
+## Node-to-Python communication
+
+`src/services/aiService.js` uses Axios and validates response shapes. It supports the existing
+stateless `GET /health`, `POST /route/plan`, `POST /dispatch/assign`, and `POST /hospital/select`
+contracts, plus the lifecycle endpoints implemented in `ai-service/app/api/simulation_routes.py`:
+create, start, pause, step, reset, state, metrics, incident, road update, and evaluation.
+Python remains the source of truth; Node relays validated requests and response data and emits
+Socket.IO notifications to the matching simulation room.
+
+Socket clients emit `simulation:join` / `simulation:leave` with `{ "simulation_id": "..." }`.
+The server publishes state, tick, incident, road, ambulance, hospital, dispatch, and error
+events scoped to that simulation room. The frontend's API data source consumes these events.
+
+## Tests
+
+Run `npm test` for request validation, lifecycle proxying, simulation isolation, incident/road
+operations, AI connectivity and malformed responses, centralized errors, and Socket.IO room
+scoping. The Python lifecycle contract is tested separately with `pytest` under `ai-service/`.

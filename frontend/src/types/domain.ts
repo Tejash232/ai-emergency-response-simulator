@@ -163,6 +163,7 @@ export interface SimulationConfig {
   seed: number;
   tick_minutes: number;
   incident_probability: number;
+  automatic_incident_generation: boolean;
   traffic_change_probability: number;
   /** Optional episode length in ticks; the run finishes when reached. */
   max_ticks?: number | null;
@@ -232,4 +233,4 @@ export interface RoadUpdateInput {
 }
 
 export const DISCLAIMER =
-  'Educational simulation on synthetic data. Not a real emergency dispatch system.';
+  'SIMULATION ESTIMATE — NOT FOR REAL DISPATCH. All data is synthetic and educational.';

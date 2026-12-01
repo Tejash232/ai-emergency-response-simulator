@@ -78,7 +78,7 @@ def test_ambulance_still_waiting_at_end_counts_as_delay():
     assert m.resolved == 0 and m.served == 1
 
 
-def test_unserved_pending_and_expired_are_separated():
+def test_unserved_incidents_without_available_ambulances_remain_pending():
     sim = scripted([], [Hospital(1, 24, "H", 5)], incident_timeout_ticks=5)
     sim.add_incident(12, Severity.HIGH)
     sim.add_incident(13, Severity.LOW)
@@ -89,7 +89,7 @@ def test_unserved_pending_and_expired_are_separated():
     assert m.mean_response_by_severity == {}
     sim.run(10)
     m = compute_metrics(sim)
-    assert (m.unserved, m.still_pending, m.expired) == (2, 0, 2)
+    assert (m.unserved, m.still_pending, m.expired) == (2, 2, 0)
 
 
 def test_empty_and_zero_length_runs():

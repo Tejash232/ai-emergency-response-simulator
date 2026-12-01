@@ -46,7 +46,7 @@ class SimulationMetrics:
     hospital_delayed_missions: int  # ambulances that waited on scene for a hospital bed
     hospital_wait_min_total: float
     hospital_occupancy_ratio: float | None  # beds used / total beds at the end of the run
-    disclaimer: str = "Simulation estimate on synthetic data. Not for real dispatch."
+    disclaimer: str = "SIMULATION ESTIMATE — NOT FOR REAL DISPATCH. Simulation estimate on synthetic data."
 
     def to_dict(self) -> dict:
         return asdict(self)

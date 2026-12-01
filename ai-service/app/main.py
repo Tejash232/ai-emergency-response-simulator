@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 
 from app.api.errors import ApiError
 from app.api.routes import router
+from app.api.simulation_routes import simulation_router
 
 app = FastAPI(
     title="AI Emergency Response Simulator: AI service",
@@ -17,11 +18,13 @@ app = FastAPI(
     ),
 )
 app.include_router(router)
+app.include_router(simulation_router)
 
 
 @app.exception_handler(ApiError)
 async def handle_api_error(_: Request, exc: ApiError) -> JSONResponse:
-    return JSONResponse(status_code=422, content={"error": exc.error, "detail": exc.detail})
+    return JSONResponse(status_code=exc.status_code,
+                        content={"error": exc.error, "detail": exc.detail})
 
 
 @app.exception_handler(RequestValidationError)

@@ -27,8 +27,20 @@ afterEach(() => transport?.dispose());
 describe('dashboard', () => {
   it('shows the disclaimer and demo-mode notice', async () => {
     renderApp();
-    expect(screen.getByRole('note')).toHaveTextContent(/not a real emergency dispatch system/i);
+    expect(screen.getByRole('note')).toHaveTextContent('SIMULATION ESTIMATE — NOT FOR REAL DISPATCH');
     expect(await screen.findByText(/demo mode/i)).toBeInTheDocument();
+  });
+
+  it('defaults automatic incident generation off and applies the selected setting to a new run', async () => {
+    renderApp();
+    const user = userEvent.setup();
+    const toggle = await screen.findByRole('checkbox', { name: 'Automatic Incident Generation' });
+    expect(toggle).not.toBeChecked();
+    expect(screen.getByText(/OFF: only manually created incidents/i)).toBeInTheDocument();
+    await user.click(toggle);
+    expect(screen.getByText(/ON: synthetic incidents arrive during ticks/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /new run/i }));
+    await waitFor(() => expect(screen.getByText(/Active auto incidents: ON/i)).toBeInTheDocument());
   });
 
   it('steps the simulation one tick at a time', async () => {

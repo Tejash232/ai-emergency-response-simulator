@@ -1,17 +1,19 @@
 import express from 'express';
 import cors from 'cors';
 import { aiService as defaultAIService } from './services/aiService.js';
-import { simulationService as defaultSimulationService } from './services/simulationService.js';
 import { createSimulationController } from './controllers/simulationController.js';
 import { createIncidentController } from './controllers/incidentController.js';
 import { createSimulationRoutes } from './routes/simulationRoutes.js';
 import { createIncidentRoutes } from './routes/incidentRoutes.js';
+import { createEvaluationRoutes } from './routes/evaluationRoutes.js';
+import { createSimulationService } from './services/simulationService.js';
 import { AppError, errorHandler } from './middleware/errorHandler.js';
 import { notFound } from './middleware/notFound.js';
 import { sendSuccess } from './utils/response.js';
 
-export function createApp({ aiService = defaultAIService, simulationService = defaultSimulationService } = {}) {
+export function createApp({ aiService = defaultAIService, simulationService = null } = {}) {
   const app = express();
+  const sessions = simulationService ?? createSimulationService({ aiService });
   app.use(cors());
   app.use(express.json({ limit: '1mb' }));
 
@@ -32,10 +34,12 @@ export function createApp({ aiService = defaultAIService, simulationService = de
     }
   });
 
-  app.use('/api/simulations', createSimulationRoutes(createSimulationController(simulationService)));
-  app.use('/api/incidents', createIncidentRoutes(createIncidentController(simulationService)));
+  app.use('/api/simulations', createSimulationRoutes(createSimulationController(sessions)));
+  app.use('/api/incidents', createIncidentRoutes(createIncidentController(sessions)));
+  app.use('/api/evaluations', createEvaluationRoutes(createSimulationController(sessions)));
   app.use(notFound);
   app.use(errorHandler);
+  app.locals.simulationService = sessions;
   return app;
 }
 

@@ -53,6 +53,7 @@ export const ACTIVE_INCIDENT: ReadonlySet<IncidentStatus> = new Set([
   'EN_ROUTE',
   'ARRIVED',
   'TRANSPORTING',
+  'UNASSIGNED',
 ]);
 
 export function humanize(s: string): string {

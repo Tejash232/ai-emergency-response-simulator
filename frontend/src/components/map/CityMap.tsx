@@ -1,4 +1,4 @@
-import L from 'leaflet';
+﻿import L from 'leaflet';
 import { useEffect, useMemo, useState } from 'react';
 import {
   CircleMarker,
@@ -14,6 +14,8 @@ import { useEntityMaps, useSimulation } from '../../hooks/useSimulation';
 import { toLatLng } from '../../lib/geo';
 import { ACTIVE_INCIDENT, AMBULANCE_COLOR, humanize, SEVERITY_COLOR } from '../../lib/format';
 import type { Road } from '../../types/domain';
+import { hospitalIcon, incidentIcon } from './mapIcons';
+import { AnimatedAmbulanceMarker } from './AnimatedAmbulanceMarker';
 
 interface Props {
   height?: number | string;
@@ -59,38 +61,33 @@ function FitBounds({ bounds }: { bounds: L.LatLngBoundsExpression }) {
   return null;
 }
 
-const hospitalIcon = (full: boolean) =>
-  L.divIcon({
-    className: '',
-    html: `<div style="width:24px;height:24px;border-radius:6px;background:${full ? '#991b1b' : '#1d4ed8'};color:#fff;display:grid;place-items:center;font:700 13px system-ui;box-shadow:0 1px 3px rgba(0,0,0,.4);border:2px solid #fff">H</div>`,
-    iconSize: [24, 24],
-    iconAnchor: [12, 12],
-  });
-
-const ambulanceIcon = (id: number, color: string) =>
-  L.divIcon({
-    className: '',
-    html: `<div style="min-width:22px;height:22px;padding:0 4px;border-radius:11px;background:${color};color:#fff;display:grid;place-items:center;font:700 11px system-ui;box-shadow:0 1px 3px rgba(0,0,0,.4);border:2px solid #fff">A${id}</div>`,
-    iconSize: [28, 22],
-    iconAnchor: [14, 11],
-  });
-
 export function CityMap({ height = 520, onNodeClick, pickedNodeId, editableRoads = false }: Props) {
-  const { state, updateRoad, selectedIncidentId, selectIncident } = useSimulation();
+  const { state, updateRoad, selectedIncidentId, selectIncident, motionMode } = useSimulation();
   const maps = useEntityMaps();
   const [showTiles, setShowTiles] = useState(true);
 
+  const nodeKey = state?.city.nodes.map((node) => `${node.id}:${node.x}:${node.y}`).join('|') ?? '';
+  const roadKey = state?.city.roads.map((road) => [
+    road.id, road.from_node, road.to_node, road.distance, road.speed_limit,
+    road.traffic_factor, Number(road.is_blocked),
+  ].join(':')).join('|') ?? '';
   const nodePos = useMemo(
     () => new Map(state?.city.nodes.map((n) => [n.id, toLatLng(n)]) ?? []),
-    [state?.city.nodes],
+    [nodeKey],
   );
+  const nodePoints = useMemo(
+    () => new Map(state?.city.nodes.map((n) => [n.id, { x: n.x, y: n.y }]) ?? []),
+    [nodeKey],
+  );
+  const [movementSpeed, setMovementSpeed] = useState<'Slow' | 'Normal' | 'Fast'>('Slow');
+  const speedScale = movementSpeed === 'Slow' ? 1.5 : movementSpeed === 'Normal' ? 1 : 0.55;
   const bounds = useMemo(() => {
     const pts = [...nodePos.values()];
     return pts.length ? L.latLngBounds(pts) : null;
   }, [nodePos]);
 
   if (!state || !bounds) {
-    return <div style={{ height }} className="grid place-items-center rounded-lg bg-slate-100 text-sm text-slate-500">Loading map…</div>;
+    return <div style={{ height }} className="grid place-items-center rounded-lg bg-slate-100 text-sm text-slate-500">Loading mapâ€¦</div>;
   }
 
   const selectedDecision = selectedIncidentId !== null
@@ -135,11 +132,11 @@ export function CityMap({ height = 520, onNodeClick, pickedNodeId, editableRoads
                   {roads.map((r) => (
                     <div key={r.id}>
                       <div className="font-semibold">
-                        Road {r.id}: {r.from_node} → {r.to_node}
+                        Road {r.id}: {r.from_node} â†’ {r.to_node}
                       </div>
                       <div>
-                        {r.distance.toFixed(1)} km · {r.speed_limit} km/h · traffic ×{r.traffic_factor}
-                        {r.is_blocked && <span className="font-semibold text-red-700"> · CLOSED</span>}
+                        {r.distance.toFixed(1)} km Â· {r.speed_limit} km/h Â· traffic Ã—{r.traffic_factor}
+                        {r.is_blocked && <span className="font-semibold text-red-700"> Â· CLOSED</span>}
                       </div>
                       {editableRoads && (
                         <div className="mt-1 flex flex-wrap gap-1">
@@ -155,7 +152,7 @@ export function CityMap({ height = 520, onNodeClick, pickedNodeId, editableRoads
                               className={`rounded border px-1.5 py-0.5 hover:bg-slate-50 ${r.traffic_factor === f ? 'bg-slate-200' : ''}`}
                               onClick={() => updateRoad(r.id, { traffic_factor: f })}
                             >
-                              ×{f}
+                              Ã—{f}
                             </button>
                           ))}
                         </div>
@@ -210,8 +207,13 @@ export function CityMap({ height = 520, onNodeClick, pickedNodeId, editableRoads
           return (
             <Marker key={`h-${h.id}`} position={nodePos.get(h.node_id)!} icon={hospitalIcon(full)}>
               <Tooltip direction="top" offset={[0, -10]}>
-                {h.name}: {h.occupied_capacity}/{h.total_capacity} beds · {h.supported_categories.join(', ')}
+                {h.name}: {h.occupied_capacity}/{h.total_capacity} beds Â· {h.supported_categories.join(', ')}
               </Tooltip>
+              <Popup>
+                <strong>{h.name}</strong><br />
+                Beds: {h.occupied_capacity}/{h.total_capacity}<br />
+                Capabilities: {h.supported_categories.join(', ')}
+              </Popup>
             </Marker>
           );
         })}
@@ -222,39 +224,42 @@ export function CityMap({ height = 520, onNodeClick, pickedNodeId, editableRoads
             const p = nodePos.get(i.node_id)!;
             const selected = selectedIncidentId === i.id;
             return (
-              <CircleMarker
+              <Marker
                 key={`i-${i.id}`}
-                center={[p[0] + 0.0012, p[1] + 0.0012]}
-                radius={selected ? 11 : 8}
-                pathOptions={{
-                  color: selected ? '#1e3a8a' : '#fff',
-                  weight: selected ? 3 : 2,
-                  fillColor: SEVERITY_COLOR[i.severity],
-                  fillOpacity: 0.95,
-                }}
+                position={[p[0] + 0.0012, p[1] + 0.0012]}
+                icon={incidentIcon(i.severity, selected)}
                 eventHandlers={{ click: () => selectIncident(i.id) }}
               >
                 <Tooltip direction="top">
-                  Incident {i.id} · {i.severity} · {humanize(i.status)}
-                  {i.assigned_ambulance_id !== null && ` · A${i.assigned_ambulance_id}`}
+                  Incident {i.id} Â· {i.severity} Â· {humanize(i.status)}
+                  {i.assigned_ambulance_id !== null && ` Â· A${i.assigned_ambulance_id}`}
                 </Tooltip>
-              </CircleMarker>
+                <Popup>
+                  <strong>Incident {i.id}</strong><br />
+                  Severity: {i.severity}<br />
+                  Status: {humanize(i.status)}
+                  {i.assigned_ambulance_id !== null && <><br />Ambulance: {i.assigned_ambulance_id}</>}
+                </Popup>
+              </Marker>
             );
           })}
 
-        {state.ambulances.map((a) => {
-          const pos = a.position ? toLatLng(a.position) : nodePos.get(a.current_node_id);
-          if (!pos) return null;
-          const inc = a.assigned_incident_id !== null ? maps.incidents.get(a.assigned_incident_id) : undefined;
-          return (
-            <Marker key={`a-${a.id}`} position={pos} icon={ambulanceIcon(a.id, AMBULANCE_COLOR[a.status])} zIndexOffset={1000}>
-              <Tooltip direction="top" offset={[0, -10]}>
-                Ambulance {a.id} ({a.capability}) · {humanize(a.status)}
-                {inc && ` · incident ${inc.id}`}
-              </Tooltip>
-            </Marker>
-          );
-        })}
+        {state.ambulances.map((a) => (
+          <AnimatedAmbulanceMarker
+            key={`a-${a.id}`}
+            ambulance={a}
+            simulationId={state.id}
+            tick={state.tick}
+            simulationStatus={state.status}
+            motionMode={motionMode}
+            nodePoints={nodePoints}
+            roads={state.city.roads}
+            roadKey={roadKey}
+            speedScale={speedScale}
+            color={AMBULANCE_COLOR[a.status]}
+            incident={a.assigned_incident_id !== null ? maps.incidents.get(a.assigned_incident_id) : undefined}
+          />
+        ))}
       </MapContainer>
 
       <div className="pointer-events-none absolute bottom-2 left-2 z-[500] flex flex-col gap-2">
@@ -263,6 +268,20 @@ export function CityMap({ height = 520, onNodeClick, pickedNodeId, editableRoads
       <label className="absolute right-2 top-2 z-[500] flex items-center gap-1.5 rounded-md bg-white/90 px-2 py-1 text-xs shadow">
         <input type="checkbox" checked={showTiles} onChange={(e) => setShowTiles(e.target.checked)} />
         Basemap
+      </label>
+      <label className="absolute right-2 top-11 z-[500] flex items-center gap-1.5 rounded-md bg-white/90 px-2 py-1 text-xs shadow">
+        Ambulance speed
+        <select
+          aria-label="Ambulance movement speed"
+          title="Visual animation speed only; simulation routes and decisions are unchanged"
+          className="rounded border-slate-300 py-0.5 text-xs"
+          value={movementSpeed}
+          onChange={(event) => setMovementSpeed(event.target.value as typeof movementSpeed)}
+        >
+          <option>Slow</option>
+          <option>Normal</option>
+          <option>Fast</option>
+        </select>
       </label>
     </div>
   );
@@ -282,6 +301,9 @@ function MapLegend() {
   return (
     <div className="pointer-events-auto grid grid-cols-2 gap-x-3 gap-y-0.5 rounded-md bg-white/90 p-2 text-[11px] text-slate-700 shadow">
       {row(SEVERITY_COLOR.CRITICAL, 'Critical')}
+      {symbolRow('/icons/ambulance.svg', 'Ambulance')}
+      {symbolRow('/icons/hospital.svg', 'Hospital')}
+      {symbolRow('/icons/incident.svg', 'Incident')}
       {row('#64748b', 'Free flow', 'line')}
       {row(SEVERITY_COLOR.HIGH, 'High')}
       {row('#f97316', 'Heavy traffic', 'line')}
@@ -289,6 +311,15 @@ function MapLegend() {
       {row('#dc2626', 'Closed', 'dash')}
       {row(SEVERITY_COLOR.LOW, 'Low')}
       {row('#2563eb', 'Selected route', 'line')}
+    </div>
+  );
+}
+
+function symbolRow(src: string, label: string) {
+  return (
+    <div className="flex items-center gap-1.5">
+      <img src={src} alt="" className="h-4 w-4 object-contain" />
+      {label}
     </div>
   );
 }

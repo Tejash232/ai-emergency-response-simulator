@@ -9,15 +9,20 @@ export function SimulationControls() {
   const { state, busy, start, pause, step, reset, createSimulation } = useSimulation();
   const [policy, setPolicy] = useState<Policy>(state?.config.policy ?? 'baseline');
   const [seed, setSeed] = useState<number>(state?.config.seed ?? 42);
+  const [automaticIncidents, setAutomaticIncidents] = useState(
+    state?.config.automatic_incident_generation ?? false,
+  );
   // Follow the active run's settings when a run is created or loaded.
   useEffect(() => {
     if (!state) return;
     setPolicy(state.config.policy);
     setSeed(state.config.seed);
+    setAutomaticIncidents(state.config.automatic_incident_generation);
   }, [state?.id]);
   const running = state?.status === 'RUNNING';
   const finished = state?.status === 'FINISHED';
-  const configChanged = state && (state.config.policy !== policy || state.config.seed !== seed);
+  const configChanged = state && (state.config.policy !== policy || state.config.seed !== seed
+    || state.config.automatic_incident_generation !== automaticIncidents);
 
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -27,6 +32,9 @@ export function SimulationControls() {
         <span className="text-slate-400">·</span>
         <span className="tabular-nums">{clock(state?.time_min ?? 0)}</span>
         <StatusPill status={state?.status ?? 'IDLE'} />
+        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-sans font-semibold text-slate-600">
+          Active auto incidents: {state?.config.automatic_incident_generation ? 'ON' : 'OFF'}
+        </span>
       </div>
 
       {running ? (
@@ -60,6 +68,21 @@ export function SimulationControls() {
             ))}
           </select>
         </label>
+        <label className="flex items-center gap-2 rounded-md border border-slate-200 px-2 py-1 text-xs text-slate-700">
+          <input
+            aria-label="Automatic Incident Generation"
+            type="checkbox"
+            className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+            checked={automaticIncidents}
+            onChange={(e) => setAutomaticIncidents(e.target.checked)}
+          />
+          <span>
+            <span className="block font-medium">Automatic Incident Generation</span>
+            <span className="block text-[10px] text-slate-500">
+              {automaticIncidents ? 'ON: synthetic incidents arrive during ticks' : 'OFF: only manually created incidents'}
+            </span>
+          </span>
+        </label>
         <label className="flex items-center gap-1 text-xs text-slate-600">
           Seed
           <input
@@ -71,10 +94,12 @@ export function SimulationControls() {
           />
         </label>
         <Button
-          onClick={() => createSimulation({ policy, seed })}
+          onClick={() => createSimulation({
+            policy, seed, automatic_incident_generation: automaticIncidents,
+          })}
           disabled={busy}
           variant={configChanged ? 'primary' : 'secondary'}
-          title="Create a new run with this policy and seed"
+          title="Create a new run with the selected policy, seed, and incident generation setting"
         >
           New run
         </Button>

@@ -4,7 +4,7 @@
  * It exists so the dashboard can be built, tested and demoed before the Express backend
  * lands. It follows the same tick order as ai-service/app/simulation/engine.py:
  * release discharges -> generate incident -> change traffic -> expire stale incidents
- * -> dispatch -> track busy time -> advance missions.
+ * -> dispatch -> expire stale incidents -> track busy time -> advance missions.
  *
  * It is NOT the authoritative engine. With VITE_DATA_SOURCE=api the browser only displays
  * what the backend sends.
@@ -43,6 +43,7 @@ export const DEFAULT_CONFIG: SimulationConfig = {
   seed: 42,
   tick_minutes: 1,
   incident_probability: 0.25,
+  automatic_incident_generation: false,
   traffic_change_probability: 0.3,
   max_ticks: 240,
 };
@@ -155,12 +156,13 @@ export class DemoSimulation {
 
   step(): void {
     if (this.status === 'FINISHED') return;
+    const wasRunning = this.status === 'RUNNING';
     this.tick += 1;
     this.releaseDischarges();
     this.maybeGenerateIncident();
-    this.maybeChangeTraffic();
-    this.expireIncidents();
+    if (this.hasActiveWork()) this.maybeChangeTraffic();
     this.runDispatch();
+    this.expireIncidents();
     for (const a of this.ambulances) {
       if (a.status !== 'AVAILABLE') this.busyMin.set(a.id, (this.busyMin.get(a.id) ?? 0) + this.config.tick_minutes);
     }
@@ -170,7 +172,15 @@ export class DemoSimulation {
     if (this.config.max_ticks && this.tick >= this.config.max_ticks) {
       this.status = 'FINISHED';
       this.log('simulation_finished', null, `Reached ${this.config.max_ticks} ticks`);
+    } else if (wasRunning && !this.config.automatic_incident_generation && !this.hasActiveWork()) {
+      this.status = 'IDLE';
+      this.log('simulation_idle', null, 'No pending incidents or active ambulance missions');
     }
+  }
+
+  private hasActiveWork(): boolean {
+    const activeStatuses = new Set(['PENDING', 'ASSIGNED', 'EN_ROUTE', 'ARRIVED', 'TRANSPORTING']);
+    return this.missions.size > 0 || this.incidents.some((incident) => activeStatuses.has(incident.status));
   }
 
   // ---- snapshot & metrics ------------------------------------------------------
@@ -244,6 +254,7 @@ export class DemoSimulation {
   }
 
   private maybeGenerateIncident() {
+    if (!this.config.automatic_incident_generation) return;
     if (this.incidentRng.next() >= this.config.incident_probability) return;
     const node = this.incidentRng.choice(this.city.nodes).id;
     const severity = this.incidentRng.weighted(SEVERITIES, [4, 3, 2, 1]);
@@ -260,7 +271,8 @@ export class DemoSimulation {
 
   private expireIncidents() {
     for (const inc of this.incidents) {
-      if (inc.status === 'PENDING' && this.tick - inc.created_at > INCIDENT_TIMEOUT_TICKS) {
+      if (inc.status === 'PENDING' && this.tick - inc.created_at > INCIDENT_TIMEOUT_TICKS
+        && this.ambulances.some((ambulance) => ambulance.status === 'AVAILABLE')) {
         inc.status = 'UNASSIGNED';
         this.log('incident_expired', inc.id, `incident ${inc.id} waited over ${INCIDENT_TIMEOUT_TICKS} ticks`);
       }

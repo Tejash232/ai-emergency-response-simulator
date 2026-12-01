@@ -42,7 +42,7 @@ export class MockTransport implements SimulationTransport {
         id,
         setInterval(() => {
           sim.step();
-          if (sim.status === 'FINISHED') this.stopTimer(id);
+          if (sim.status === 'FINISHED' || sim.status === 'IDLE') this.stopTimer(id);
           this.emit(id);
         }, this.tickIntervalMs),
       );

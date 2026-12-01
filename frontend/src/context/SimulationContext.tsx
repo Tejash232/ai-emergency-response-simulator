@@ -19,6 +19,7 @@ import { applyUpdate } from './simulationReducer';
 export interface SimulationContextValue {
   transport: SimulationTransport;
   state: SimulationState | null;
+  motionMode: 'running' | 'paused' | 'step';
   connection: ConnectionStatus;
   busy: boolean;
   error: string | null;
@@ -49,6 +50,7 @@ interface Props {
 export function SimulationProvider({ children, transport: injected, autoCreate = true }: Props) {
   const transport = useMemo(() => injected ?? createTransport(), [injected]);
   const [state, setState] = useState<SimulationState | null>(null);
+  const [motionMode, setMotionMode] = useState<'running' | 'paused' | 'step'>('paused');
   const [connection, setConnection] = useState<ConnectionStatus>('connecting');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -82,6 +84,7 @@ export function SimulationProvider({ children, transport: injected, autoCreate =
       const s = await run(() => transport.createSimulation(config));
       if (s) {
         setState(s);
+        setMotionMode('paused');
         selectIncident(null);
         if (transport.kind === 'api') safeStore(s.id);
       }
@@ -97,7 +100,9 @@ export function SimulationProvider({ children, transport: injected, autoCreate =
       const previous = transport.kind === 'api' ? safeLoad() : null;
       if (previous) {
         try {
-          setState(await transport.getState(previous));
+          const saved = await transport.getState(previous);
+          setState(saved);
+          setMotionMode(saved.status === 'RUNNING' ? 'running' : 'paused');
           return;
         } catch {
           /* fall through and create a fresh run */
@@ -111,7 +116,7 @@ export function SimulationProvider({ children, transport: injected, autoCreate =
     (fn: (id: string) => Promise<SimulationState>) => async () => {
       if (!simId) return;
       const s = await run(() => fn(simId));
-      if (s) setState(s);
+      if (s) setState((current) => applyUpdate(current, { type: 'state', state: s }));
     },
     [run, simId],
   );
@@ -119,6 +124,7 @@ export function SimulationProvider({ children, transport: injected, autoCreate =
   const value: SimulationContextValue = {
     transport,
     state,
+    motionMode,
     connection,
     busy,
     error,
@@ -126,14 +132,36 @@ export function SimulationProvider({ children, transport: injected, autoCreate =
     selectedIncidentId,
     selectIncident,
     createSimulation,
-    start: command((id) => transport.start(id)),
-    pause: command((id) => transport.pause(id)),
-    step: command((id) => transport.step(id)),
-    reset: command((id) => transport.reset(id)),
+    start: async () => {
+      setMotionMode('running');
+      await command((id) => transport.start(id))();
+    },
+    pause: async () => {
+      setMotionMode('paused');
+      await command((id) => transport.pause(id))();
+    },
+    step: async () => {
+      setMotionMode('step');
+      await command((id) => transport.step(id))();
+    },
+    reset: async () => {
+      setMotionMode('paused');
+      if (!simId) return;
+      const s = await run(() => transport.reset(simId));
+      if (s) {
+        setState(s);
+        selectIncident(null);
+      }
+    },
     createIncident: async (input) => {
       if (!simId) return false;
       const inc = await run(() => transport.createIncident(simId, input));
-      if (inc) setState((s) => applyUpdate(s, { type: 'incident', incident: inc }));
+      if (inc) setState((s) => {
+        // Socket state may already have advanced this incident past PENDING while
+        // the creation HTTP response was in flight. Never regress that entity.
+        if (s?.incidents.some((existing) => existing.id === inc.id)) return s;
+        return applyUpdate(s, { type: 'incident', incident: inc });
+      });
       return Boolean(inc);
     },
     updateRoad: async (roadId, input) => {

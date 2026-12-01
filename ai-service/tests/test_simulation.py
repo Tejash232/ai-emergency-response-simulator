@@ -10,7 +10,9 @@ from app.simulation.synthetic_city import build_grid_city
 
 def quiet(**kw) -> SimulationConfig:
     """Config with no random incidents or traffic, for scripted scenarios."""
-    return SimulationConfig(incident_probability=0.0, traffic_change_probability=0.0, **kw)
+    config = {"incident_probability": 0.0, "traffic_change_probability": 0.0}
+    config.update(kw)
+    return SimulationConfig(**config)
 
 
 def scripted(ambulances, hospitals, **kw) -> Simulation:
@@ -24,6 +26,36 @@ def full_sim(seed=0, policy="baseline") -> Simulation:
 
 def fingerprint(sim: Simulation):
     return [(e.tick, round(e.time_min, 6), e.event_type, e.entity_id) for e in sim.events]
+
+
+def test_traffic_stays_stable_when_simulation_has_no_active_work():
+    sim = scripted(default_fleet(), default_hospitals(), traffic_change_probability=1.0)
+    sim.run(8)
+    assert not sim.has_active_work
+    assert not any(event.event_type == "traffic_changed" for event in sim.events)
+
+
+def test_traffic_evolves_while_manual_incident_is_active():
+    sim = scripted(default_fleet(), default_hospitals(), traffic_change_probability=1.0)
+    sim.add_incident(12, Severity.CRITICAL)
+    sim.step()
+    assert sim.has_active_work
+    assert any(event.event_type == "traffic_changed" for event in sim.events)
+
+
+def test_pending_incident_does_not_expire_while_all_ambulances_are_busy_and_dispatches_later():
+    ambulance = Ambulance(1, 11, status=AmbulanceStatus.TO_INCIDENT)
+    sim = scripted([ambulance], [Hospital(1, 24, "H", 5)], incident_timeout_ticks=2)
+    incident = sim.add_incident(12, Severity.HIGH)
+    sim.run(5)
+    assert incident.status == IncidentStatus.PENDING
+    assert sim.has_active_work
+
+    ambulance.status = AmbulanceStatus.AVAILABLE
+    sim.step()
+    assert incident.status in (IncidentStatus.EN_ROUTE, IncidentStatus.ARRIVED)
+    assert ambulance.assigned_incident_id == incident.id
+    assert sim.missions[ambulance.id].incident_id == incident.id
 
 
 # ---- scripted timeline ------------------------------------------------
@@ -199,17 +231,15 @@ def test_no_capable_hospital_leaves_ambulance_waiting():
 
 
 # ---- unserved incidents -----------------------------------------------
-def test_incident_expires_when_no_ambulance_can_serve():
+def test_incident_remains_pending_when_no_ambulance_is_available():
     sim = scripted([], [Hospital(1, 24, "H", 5)], incident_timeout_ticks=5)
     inc = sim.add_incident(12, Severity.HIGH)
-    sim.run(6)
+    sim.run(7)
     assert inc.status == IncidentStatus.PENDING
-    sim.run(1)
-    assert inc.status == IncidentStatus.UNASSIGNED
-    assert any(e.event_type == "incident_unassigned" for e in sim.events)
+    assert not any(e.event_type == "incident_unassigned" for e in sim.events)
 
 
-def test_unreachable_incident_expires_but_reachable_one_is_served():
+def test_unreachable_incident_stays_pending_while_ambulance_serves_other_work():
     sim = scripted([Ambulance(1, 0)], [Hospital(1, 0, "H", 5)], incident_timeout_ticks=3)
     for road in sim.city.roads:
         if road.to_node == 24:  # no road leads into node 24
@@ -217,7 +247,7 @@ def test_unreachable_incident_expires_but_reachable_one_is_served():
     unreachable = sim.add_incident(24, Severity.CRITICAL)
     reachable = sim.add_incident(1, Severity.LOW)
     sim.run(10)
-    assert unreachable.status == IncidentStatus.UNASSIGNED
+    assert unreachable.status == IncidentStatus.PENDING
     assert reachable.status in (IncidentStatus.ARRIVED, IncidentStatus.TRANSPORTING,
                                 IncidentStatus.RESOLVED)
 

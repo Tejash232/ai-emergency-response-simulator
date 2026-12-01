@@ -1,7 +1,8 @@
 import { Router } from 'express';
+import { asyncHandler } from '../middleware/asyncHandler.js';
 
 export function createIncidentRoutes(controller) {
   const router = Router();
-  router.post('/', controller.create);
+  router.post('/', asyncHandler(controller.create));
   return router;
 }

@@ -10,8 +10,51 @@ describe('applyUpdate', () => {
     expect(applyUpdate(null, { type: 'state', state: s })).toBe(s);
   });
 
+  it('preserves active incidents across incomplete same-or-newer snapshots and stale duplicate creation events', () => {
+    const initial = base();
+    const incident = {
+      id: 91,
+      node_id: 12,
+      severity: 'HIGH' as const,
+      created_at: 0,
+      status: 'EN_ROUTE' as const,
+      assigned_ambulance_id: 2,
+      required_capability: 'general' as const,
+    };
+    const withIncident = applyUpdate(initial, { type: 'incident', incident })!;
+    const incompleteSnapshot = { ...withIncident, tick: 1, incidents: [] };
+    const afterSnapshot = applyUpdate(withIncident, { type: 'state', state: incompleteSnapshot })!;
+    expect(afterSnapshot.incidents).toEqual([incident]);
+    const duplicateCreate = applyUpdate(afterSnapshot, {
+      type: 'incident', incident: { ...incident, status: 'PENDING', assigned_ambulance_id: null },
+    })!;
+    expect(duplicateCreate.incidents).toEqual([incident]);
+  });
+
   it('ignores incremental updates before the first snapshot', () => {
     expect(applyUpdate(null, { type: 'tick', tick: 1, time_min: 1, status: 'RUNNING' })).toBeNull();
+  });
+
+  it('ignores older snapshots and delayed ambulance position or route patches', () => {
+    const initial = base();
+    const current = {
+      ...initial,
+      tick: 5,
+      ambulances: initial.ambulances.map((ambulance, index) => index === 0
+        ? { ...ambulance, current_node_id: 5, position: { x: 4, y: 3 }, route: [5, 6, 7] }
+        : ambulance),
+    };
+    const staleState = { ...current, tick: 4 };
+    expect(applyUpdate(current, { type: 'state', state: staleState })).toBe(current);
+    expect(applyUpdate(current, {
+      type: 'ambulance', tick: 4,
+      ambulance: {
+        ...current.ambulances[0], current_node_id: 99, position: { x: 99, y: 99 }, route: [99, 100],
+      },
+    })).toBe(current);
+    expect(applyUpdate(current, {
+      type: 'tick', tick: 4, time_min: 4, status: 'RUNNING',
+    })).toBe(current);
   });
 
   it('applies tick updates and prepends events', () => {

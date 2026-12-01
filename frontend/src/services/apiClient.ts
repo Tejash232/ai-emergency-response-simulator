@@ -41,15 +41,27 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
     const text = await res.text();
     const data = text ? safeJson(text) : null;
     if (!res.ok) {
-      const obj = (data ?? {}) as { error?: string; message?: string; detail?: unknown };
+      const obj = asRecord(data);
+      const nestedError = asRecord(obj.error);
+      const errorCode = typeof obj.error === 'string'
+        ? obj.error
+        : typeof nestedError.code === 'string' ? nestedError.code : undefined;
+      const detail = nestedError.details ?? nestedError.detail ?? obj.detail;
       throw new ApiError(
-        obj.message ?? obj.error ?? `Request failed with status ${res.status}`,
+        (typeof nestedError.message === 'string' ? nestedError.message : undefined)
+          ?? (typeof obj.message === 'string' ? obj.message : undefined)
+          ?? (typeof obj.error === 'string' ? obj.error : undefined)
+          ?? `Request failed with status ${res.status}`,
         res.status,
-        obj.error,
-        obj.detail,
+        errorCode,
+        detail,
       );
     }
-    return data as T;
+    // Express wraps successful data; unwrap explicitly while still accepting the
+    // unwrapped Python response format during direct service development.
+    const obj = asRecord(data);
+    return (obj.success === true && Object.prototype.hasOwnProperty.call(obj, 'data')
+      ? obj.data : data) as T;
   } catch (err) {
     if (err instanceof ApiError) throw err;
     if ((err as Error).name === 'AbortError') {
@@ -60,6 +72,12 @@ export async function request<T>(path: string, opts: RequestOptions = {}): Promi
     clearTimeout(timer);
     signal?.removeEventListener('abort', onAbort);
   }
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : {};
 }
 
 function safeJson(text: string): unknown {

@@ -16,11 +16,102 @@ describe('DemoSimulation', () => {
 
   it('generates the same incidents for every policy on a seed', () => {
     const ids = (policy: 'baseline' | 'random') => {
-      const s = new DemoSimulation(policy, { seed: 3, policy });
+      const s = new DemoSimulation(policy, { seed: 3, policy, automatic_incident_generation: true });
       runFor(s, 100);
       return s.incidents.map((i) => [i.node_id, i.severity, i.created_at]);
     };
     expect(ids('baseline')).toEqual(ids('random'));
+  });
+
+  it('defaults automatic arrivals off, still dispatches manual incidents, and preserves the setting on reset', () => {
+    const sim = new DemoSimulation('manual', { incident_probability: 1 });
+    expect(sim.config.automatic_incident_generation).toBe(false);
+    runFor(sim, 5);
+    expect(sim.incidents).toHaveLength(0);
+    const incident = sim.addIncident({
+      node_id: 12, severity: 'CRITICAL', required_capability: 'general',
+    });
+    sim.step();
+    expect(incident.assigned_ambulance_id).not.toBeNull();
+    expect(sim.decisions.some((decision) => decision.incident_id === incident.id)).toBe(true);
+    sim.reset();
+    expect(sim.config.automatic_incident_generation).toBe(false);
+    expect(sim.incidents).toHaveLength(0);
+  });
+
+  it('generates incidents during ticks when automatic generation is enabled', () => {
+    const sim = new DemoSimulation('automatic', {
+      automatic_incident_generation: true,
+      incident_probability: 1,
+      traffic_change_probability: 0,
+    });
+    sim.step();
+    expect(sim.incidents.length).toBeGreaterThan(0);
+  });
+
+  it('holds traffic steady while idle and evolves it during manual response work', () => {
+    const idle = new DemoSimulation('idle-traffic', {
+      automatic_incident_generation: false, incident_probability: 0, traffic_change_probability: 1,
+    });
+    runFor(idle, 5);
+    expect(idle.events.some((event) => event.event_type === 'traffic_changed')).toBe(false);
+
+    const active = new DemoSimulation('active-traffic', {
+      automatic_incident_generation: false, incident_probability: 0, traffic_change_probability: 1,
+    });
+    active.addIncident({ node_id: 12, severity: 'CRITICAL', required_capability: 'general' });
+    active.step();
+    expect(active.events.some((event) => event.event_type === 'traffic_changed')).toBe(true);
+    expect(active.ambulances.some((ambulance) => ambulance.status !== 'AVAILABLE')).toBe(true);
+  });
+
+  it('returns a running empty simulation to idle and accepts work after restart', () => {
+    const sim = new DemoSimulation('idle-resume', {
+      automatic_incident_generation: false, incident_probability: 0, traffic_change_probability: 0,
+    });
+    sim.status = 'RUNNING';
+    sim.step();
+    expect(sim.status).toBe('IDLE');
+    const incident = sim.addIncident({ node_id: 12, severity: 'HIGH', required_capability: 'general' });
+    sim.status = 'RUNNING';
+    sim.step();
+    expect(sim.status).toBe('RUNNING');
+    expect(incident.assigned_ambulance_id).not.toBeNull();
+    sim.status = 'PAUSED';
+    sim.reset();
+    expect(sim.status).toBe('IDLE');
+    expect(sim.config.automatic_incident_generation).toBe(false);
+  });
+
+  it('keeps an incident pending while all ambulances are busy, then dispatches it when one frees', () => {
+    const sim = new DemoSimulation('pending-busy', {
+      automatic_incident_generation: false, incident_probability: 0, max_ticks: null,
+    });
+    sim.ambulances.forEach((ambulance) => { ambulance.status = 'TO_INCIDENT'; });
+    const incident = sim.addIncident({
+      node_id: 12, severity: 'HIGH', required_capability: 'general',
+    });
+    runFor(sim, 35);
+    expect(incident.status).toBe('PENDING');
+    sim.ambulances[0].status = 'AVAILABLE';
+    sim.step();
+    expect(incident.status).toBe('EN_ROUTE');
+    expect(sim.ambulances[0].assigned_incident_id).toBe(incident.id);
+  });
+
+  it('manual incidents remain supported when automatic generation is enabled', () => {
+    const sim = new DemoSimulation('automatic-manual', {
+      automatic_incident_generation: true,
+      incident_probability: 0,
+      traffic_change_probability: 0,
+    });
+    const incident = sim.addIncident({
+      node_id: 12, severity: 'HIGH', required_capability: 'general',
+    });
+    sim.step();
+    expect(incident.assigned_ambulance_id).not.toBeNull();
+    sim.reset();
+    expect(sim.config.automatic_incident_generation).toBe(true);
   });
 
   it('serves a single incident end to end and frees the ambulance', () => {
@@ -36,6 +127,25 @@ describe('DemoSimulation', () => {
     expect(d.hospital?.hospital_id).not.toBeNull();
     // Bed is still occupied (patient stay is 60 min after handover).
     expect(sim.hospitals.reduce((a, h) => a + h.occupied_capacity, 0)).toBe(1);
+  });
+
+  it('publishes continuous road positions and route nodes for the mock map animator', () => {
+    const sim = new DemoSimulation('mock-motion', {
+      automatic_incident_generation: false,
+      tick_minutes: 0.1,
+      incident_probability: 0,
+      traffic_change_probability: 0,
+    });
+    sim.addIncident({ node_id: 7, severity: 'CRITICAL', required_capability: 'general' });
+    sim.step();
+    let moving = sim.snapshot().ambulances.find((ambulance) => ambulance.assigned_incident_id !== null)!;
+    expect(moving.position).not.toBeNull();
+    expect(moving.route!.length).toBeGreaterThan(1);
+    const firstPosition = moving.position;
+    sim.step();
+    moving = sim.snapshot().ambulances.find((ambulance) => ambulance.assigned_incident_id !== null)!;
+    expect(moving.position).not.toEqual(firstPosition);
+    expect(moving.route!.length).toBeGreaterThan(1);
   });
 
   it('never assigns one ambulance to two incidents', () => {
@@ -84,7 +194,9 @@ describe('DemoSimulation', () => {
   });
 
   it('never overfills a hospital', () => {
-    const sim = new DemoSimulation('cap', { seed: 11, incident_probability: 0.6 });
+    const sim = new DemoSimulation('cap', {
+      seed: 11, incident_probability: 0.6, automatic_incident_generation: true,
+    });
     for (let t = 0; t < 240; t++) {
       sim.step();
       for (const h of sim.hospitals) expect(h.occupied_capacity).toBeLessThanOrEqual(h.total_capacity);
