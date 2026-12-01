@@ -141,6 +141,52 @@ class DispatchResponse(BaseModel):
     disclaimer: str = DISCLAIMER
 
 
+# ---- /hospital/select ---------------------------------------------------------
+class HospitalIn(BaseModel):
+    id: int
+    node_id: int
+    name: str
+    total_capacity: int = Field(ge=0)
+    occupied_capacity: int = Field(default=0, ge=0)
+    supported_categories: list[Capability] = Field(default_factory=lambda: [Capability.GENERAL])
+
+    _norm_capabilities = field_validator("supported_categories", mode="before")(
+        lambda values: [_capability(value) for value in values]
+    )
+
+    @field_validator("occupied_capacity")
+    @classmethod
+    def occupied_does_not_exceed_total(cls, value, info):
+        total = info.data.get("total_capacity")
+        if total is not None and value > total:
+            raise ValueError("occupied_capacity cannot exceed total_capacity")
+        return value
+
+
+class HospitalSelectRequest(BaseModel):
+    city: CityIn
+    from_node: int
+    required_capability: Capability = Capability.GENERAL
+    hospitals: list[HospitalIn] = Field(max_length=MAX_NODES)
+
+    _norm_capability = field_validator("required_capability", mode="before")(_capability)
+
+
+class HospitalCandidateOut(BaseModel):
+    hospital_id: int
+    travel_time_min: float | None
+    note: str
+
+
+class HospitalSelectResponse(BaseModel):
+    hospital_id: int | None
+    travel_time_min: float | None
+    route: RouteOut | None
+    candidates: list[HospitalCandidateOut]
+    explanation: str
+    disclaimer: str = DISCLAIMER
+
+
 # ---- /health ---------------------------------------------------------------------
 class HealthResponse(BaseModel):
     status: str

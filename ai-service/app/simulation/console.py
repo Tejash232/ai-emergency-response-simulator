@@ -19,12 +19,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--ticks", type=int, default=120, help="simulated minutes to run")
     parser.add_argument("--policy", choices=POLICIES, default="baseline")
+    parser.add_argument("--surge-count", type=int, default=0)
+    parser.add_argument("--surge-tick", type=int, default=0)
+    parser.add_argument("--surge-window", type=int, default=1)
     parser.add_argument("--events", action="store_true", help="print the full event log")
     args = parser.parse_args(argv)
 
     sim = Simulation(
         build_grid_city(), default_fleet(), default_hospitals(),
-        SimulationConfig(seed=args.seed, policy=args.policy),
+        SimulationConfig(seed=args.seed, policy=args.policy,
+                         surge_incident_count=args.surge_count,
+                         surge_arrival_tick=args.surge_tick,
+                         surge_arrival_window_ticks=args.surge_window),
     )
     sim.run(args.ticks)
 

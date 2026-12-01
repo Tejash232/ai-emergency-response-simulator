@@ -88,6 +88,78 @@ def test_config_validation():
         SimulationConfig(tick_minutes=0)
     with pytest.raises(ValueError):
         SimulationConfig(incident_probability=1.5)
+    with pytest.raises(ValueError):
+        SimulationConfig(surge_incident_count=-1)
+
+
+def test_active_route_recalculates_after_traffic_change_without_resetting_progress():
+    sim = scripted([Ambulance(1, 0)], [Hospital(1, 24, "H", 5)], scene_service_min=0)
+    inc = sim.add_incident(2, Severity.HIGH)
+    sim.step()  # one minute into the first 1.2-minute road
+    mission = sim.missions[1]
+    assert mission.phase.value == "TO_INCIDENT" and mission.step_left == pytest.approx(0.2)
+    distance_before = sim.ambulance_distance_km[1]
+    sim.city.set_traffic_factor(sim.city.road_between(1, 2).id, 3.0)
+    sim.step()
+    assert mission.phase.value == "TO_INCIDENT"
+    assert sim.ambulances[0].assigned_incident_id == inc.id
+    assert sim.ambulance_distance_km[1] > distance_before
+    assert any(e.event_type == "route_recalculated" for e in sim.events)
+    assert mission.steps[0].from_node == sim.ambulances[0].current_node_id
+
+
+def test_active_route_reroutes_around_new_blockage():
+    sim = scripted([Ambulance(1, 0)], [Hospital(1, 24, "H", 5)], scene_service_min=0)
+    inc = sim.add_incident(2, Severity.HIGH)
+    sim.step()
+    sim.city.set_blocked(sim.city.road_between(1, 2).id, True)
+    sim.step()
+    mission = sim.missions[1]
+    assert mission.phase.value == "TO_INCIDENT"
+    assert sim.ambulances[0].assigned_incident_id == inc.id
+    assert mission.steps and mission.steps[0].from_node == sim.ambulances[0].current_node_id
+    assert mission.steps[0].to_node != 2
+
+
+def test_active_route_waits_explicitly_when_destination_becomes_unreachable():
+    sim = scripted([Ambulance(1, 0)], [Hospital(1, 24, "H", 5)], scene_service_min=0)
+    sim.add_incident(2, Severity.HIGH)
+    sim.step()
+    for road in sim.city.roads:
+        if road.to_node == 2:
+            sim.city.set_blocked(road.id, True)
+    sim.run(5)
+    mission = sim.missions[1]
+    assert mission.route_unreachable
+    assert sim.ambulances[0].current_node_id != 2
+    assert sum(e.event_type == "route_unreachable" for e in sim.events) == 1
+
+
+def test_unchanged_road_costs_do_not_recalculate_route():
+    sim = scripted([Ambulance(1, 0)], [Hospital(1, 24, "H", 5)])
+    sim.add_incident(2, Severity.HIGH)
+    sim.run(4)
+    assert not any(e.event_type in ("route_recalculated", "route_unreachable") for e in sim.events)
+
+
+def test_surge_generation_is_seeded_scheduled_and_respects_resource_shortage():
+    from app.models import IncidentStatus
+
+    config = quiet(seed=33, surge_incident_count=6, surge_arrival_tick=2,
+                   surge_arrival_window_ticks=2)
+    a = Simulation(build_grid_city(), [Ambulance(1, 0)], [Hospital(1, 24, "H", 1)], config)
+    b = Simulation(build_grid_city(), [Ambulance(1, 0)], [Hospital(1, 24, "H", 1)], config)
+    a.run(2)
+    assert not a.incidents
+    a.run(2)
+    b.run(4)
+    assert len(a.incidents) == len(b.incidents) == 6
+    assert [(i.node_id, i.severity, i.required_capability) for i in a.incidents] == [
+        (i.node_id, i.severity, i.required_capability) for i in b.incidents
+    ]
+    assert all(0 <= i.node_id < 25 for i in a.incidents)
+    assert sum(i.status == IncidentStatus.EN_ROUTE for i in a.incidents) <= 1
+    assert any(i.status == IncidentStatus.PENDING for i in a.incidents)
 
 
 # ---- hospitals --------------------------------------------------------

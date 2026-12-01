@@ -58,6 +58,31 @@ class IncidentGenerator:
         return IncidentSpec(node_id, severity, capability)
 
 
+def generate_surge(
+    node_ids: list[int], seed: int, incident_count: int,
+    severity_weights: tuple[int, int, int, int] = (4, 3, 2, 1),
+) -> list[IncidentSpec]:
+    """Create a deterministic batch of simultaneous synthetic incidents."""
+    if incident_count < 0:
+        raise ValueError("surge incident_count must be non-negative")
+    if not node_ids:
+        if incident_count:
+            raise ValueError("surge requires at least one city node")
+        return []
+    if len(severity_weights) != len(Severity) or any(w < 0 for w in severity_weights) or not any(severity_weights):
+        raise ValueError("severity_weights must contain four non-negative values with a positive sum")
+    rng = random.Random(seed)
+    severities = list(Severity)
+    return [
+        IncidentSpec(
+            rng.choice(node_ids),
+            rng.choices(severities, weights=severity_weights, k=1)[0],
+            rng.choices([Capability.GENERAL, Capability.TRAUMA], weights=[8, 2], k=1)[0],
+        )
+        for _ in range(incident_count)
+    ]
+
+
 class TrafficModel:
     """Seeded random traffic changes: one road gets a new traffic factor now and then."""
 

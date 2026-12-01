@@ -12,6 +12,12 @@ class CityGraph:
     def __init__(self) -> None:
         self._g: nx.DiGraph = nx.DiGraph()
         self._roads_by_id: dict[int, Road] = {}
+        self._routing_revision = 0
+
+    @property
+    def routing_revision(self) -> int:
+        """Changes only when a road's travel cost or availability changes."""
+        return self._routing_revision
 
     #  construction 
     def add_node(self, node: Node) -> None:
@@ -68,10 +74,16 @@ class CityGraph:
     def set_traffic_factor(self, road_id: int, factor: float) -> None:
         if factor < 1.0:
             raise ValueError("traffic_factor must be >= 1.0")
-        self._roads_by_id[road_id].traffic_factor = factor
+        road = self._roads_by_id[road_id]
+        if road.traffic_factor != factor:
+            road.traffic_factor = factor
+            self._routing_revision += 1
 
     def set_blocked(self, road_id: int, blocked: bool) -> None:
-        self._roads_by_id[road_id].is_blocked = blocked
+        road = self._roads_by_id[road_id]
+        if road.is_blocked != blocked:
+            road.is_blocked = blocked
+            self._routing_revision += 1
 
     def is_strongly_connected(self, ignore_blocked: bool = True) -> bool:
         """True if every node can reach every other node."""

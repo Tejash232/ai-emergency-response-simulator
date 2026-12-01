@@ -1,43 +1,59 @@
-# PROGRESS: AI Service (AI/Algorithms module)
+# AI service progress
 
-> All results are simulation estimates on synthetic data. Not a real dispatch system.
+All behavior described here is a synthetic educational simulation, not a real dispatch
+system. Scope is ambulances and hospitals. Frontend/backend integration is not included and
+will happen later.
 
-## Completed modules
-- Folder structure, venv, requirements
-- Data models (`app/models/entities.py`), field names match the team architecture doc (units differ: `distance_km`, `speed_limit_kmh`)
-- City graph (`app/models/city_graph.py`)
-- Synthetic 5x5 grid city (`app/simulation/synthetic_city.py`)
-- A* pathfinding (`app/algorithms/astar.py`)
-- Baseline dispatch (`app/algorithms/dispatch.py`)
-- Hospital selection (`app/algorithms/hospital.py`)
-- Global assignment, Hungarian (`app/algorithms/assignment.py`)
-- Greedy vs Hungarian comparison (`app/algorithms/compare.py`)
-- Simulation engine (app/simulation/engine.py, scenario.py, events.py), console runner (app/simulation/console.py)
-- FastAPI service (app/main.py, app/api/): GET /health, POST /route/plan, POST /dispatch/assign (stateless, doc field names)
-- Evaluation metrics (app/simulation/metrics.py)
+## Implemented
 
-## Pending modules
-- FastAPI endpoints (`/route/plan`, `/dispatch/assign`, `/hospital/select`)
-- Evaluation metrics (average and p95 response, unserved, distance, utilization, multi-seed comparison)
-- README (setup, run commands, architecture, limitations)
-- FastAPI: /hospital/select (optional, not in the architecture doc)
-- Evaluation runner: random and nearest-only baseline policies, multi-seed comparison of all policies
-- None planned. Optional: surge scenario, /hospital/select endpoint
+- Python 3.12 FastAPI service with Pydantic validation and OpenAPI generated from live models.
+- NetworkX directed city graph; road travel time is `distance / speed * 60 * traffic_factor`.
+  Blocked roads cannot be traversed. A* is verified against Dijkstra in tests.
+- Greedy, Hungarian, nearest only, and random dispatch policies with duplicate assignment
+  prevention. Hospital selection filters capability, remaining capacity, reachability, then
+  chooses shortest travel time.
+- Deterministic tick simulation, mission phases, incident timeout, hospital bed reservation and
+  discharge, event log, travel distance, response time, utilization and hospital wait metrics.
+- Active missions replan after road cost/closure changes at a node boundary. Current edge
+  progress, distance, mission phase and assignment remain intact. An unreachable destination
+  leaves the ambulance waiting and emits `route_unreachable`; a later road change retries.
+- Configurable seeded surge scenario. Default surge size is zero. Console options are
+  `--surge-count`, `--surge-tick`, and `--surge-window`; Python configuration also supports
+  severity weights. Evaluation passes the same surge configuration and seed to each policy.
+- Multi-seed evaluation reports mean and sample standard deviation, paired comparisons,
+  average and P95 response time, unserved incidents, total distance, fleet utilization, and
+  hospital wait/occupancy. Response statistics count reached incidents only; unserved counts
+  expired plus still-pending incidents. Empty response values print as `n/a`.
+- Stateless FastAPI endpoints: `GET /health`, `POST /route/plan`, `POST /dispatch/assign`,
+  and `POST /hospital/select`. Hospital selection returns a recommendation without reserving.
+- Default scenario and random incident/traffic behavior remain unchanged when surge is omitted.
 
-## Algorithms implemented
-- A* (heapq, time-based edge cost, straight-line heuristic, verified against Dijkstra on all pairs)
-- Baseline dispatch: severity -> waiting time -> nearest feasible ambulance, with candidate logging
-- Hospital selection: capability + capacity filter, A* minimum travel time, bed reservation
-- Global assignment: SciPy Hungarian (`linear_sum_assignment`) on an (ambulances + dummy) x incidents cost matrix; cost = severity x A* travel time; infeasible pairs never chosen; unserved penalty ranks severity -> waiting time -> travel time (same priority order as the baseline); each ambulance and incident used at most once; deterministic
-- Comparison: `compare_dispatch` runs greedy and Hungarian on the same snapshot (served, response times, distance)
-- Simulation: deterministic ticks (1 tick = 1 simulated minute); seeded incident and traffic streams that don't depend on the dispatch policy; mission phases (to incident, on scene, to hospital, handover); atomic bed reservation with timed discharge; event log; routes fixed at dispatch
-- 20-seed comparison (240 min): baseline beats nearest/random in 18-20 of 20 seeds; Hungarian ties baseline (contested decisions ~2% of dispatch rounds); system is bed/ambulance capacity-limited
-  
-## Test results
-- 166  passed (`python -m pytest -v`)
+## Running
 
-## Known bugs
-- None; limitation: waiting-time tier in Hungarian is a sum, not strict ordering
+From `ai-service/`:
 
-## Next task
-none
+```powershell
+python -m pytest -q
+uvicorn app.main:app --reload --port 8000
+python -m app.simulation.console --seed 42 --ticks 120 --policy baseline
+python -m app.simulation.console --seed 42 --ticks 120 --surge-count 12 --surge-tick 20 --surge-window 3
+python -m app.simulation.evaluate --seeds 20 --ticks 240 --surge-count 12 --surge-tick 20 --surge-window 3
+```
+
+Exact API field shapes and units are maintained in `README.md`, Pydantic models under
+`app/api/schemas.py`, and the generated `/openapi.json` document.
+
+## Known limitations and decisions
+
+- The route is replanned only at road boundaries so an in-progress segment is never undone.
+- Fleet utilization uses tick-level busy accounting.
+- The evaluator describes measured outputs and does not assert that Hungarian is superior.
+- `/hospital/select` is stateless; callers own state and any later bed reservation.
+- No backend endpoints, frontend changes, backend integration, fire/police workflows, genetic
+  algorithms, or reinforcement learning are included.
+
+## Verification history
+
+- Before this work: `166 passed` on the existing suite.
+- After this work: `176 passed` (`python -m pytest -q`). FastAPI health startup and OpenAPI
+  generation returned HTTP 200; Python syntax compilation completed successfully.

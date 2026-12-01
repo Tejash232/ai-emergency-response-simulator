@@ -137,9 +137,10 @@ def _fmt(stat: Stat, digits: int = 1) -> str:
 
 
 def format_report(report: ComparisonReport) -> str:
+    seed_range = (f"{report.seeds[0]}..{report.seeds[-1]}" if report.seeds else "none")
     lines = [
         "Policy comparison on synthetic data (simulation estimates, not a real dispatch system)",
-        f"{len(report.seeds)} seeds ({report.seeds[0]}..{report.seeds[-1]}), "
+        f"{len(report.seeds)} seeds ({seed_range}), "
         f"{report.ticks} simulated minutes per run; mean±std over seeds",
         "",
         f"{'policy':<10}" + "".join(f"{header:>14}" for _, header in COLUMNS),
@@ -165,10 +166,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ticks", type=int, default=240, help="simulated minutes per run")
     parser.add_argument("--policies", nargs="+", choices=POLICIES, default=list(POLICIES))
     parser.add_argument("--reference", choices=POLICIES, default="baseline")
+    parser.add_argument("--surge-count", type=int, default=0)
+    parser.add_argument("--surge-tick", type=int, default=0)
+    parser.add_argument("--surge-window", type=int, default=1)
     args = parser.parse_args(argv)
     if args.seeds < 1:
         parser.error("--seeds must be at least 1")
-    report = compare_policies(args.policies, range(args.seeds), args.ticks, args.reference)
+    report = compare_policies(
+        args.policies, range(args.seeds), args.ticks, args.reference,
+        surge_incident_count=args.surge_count,
+        surge_arrival_tick=args.surge_tick,
+        surge_arrival_window_ticks=args.surge_window,
+    )
     print(format_report(report))
     return 0
 

@@ -32,6 +32,13 @@ def dispatch(ambulances, incidents, policy="baseline", tick=10, payload=None):
         "ambulances": ambulances, "incidents": incidents})
 
 
+def hospital_select(hospitals, from_node=12, capability="GENERAL", payload=None):
+    return client.post("/hospital/select", json={
+        "city": payload or city_payload(), "from_node": from_node,
+        "required_capability": capability, "hospitals": hospitals,
+    })
+
+
 def amb(id, node, **kw):
     return {"id": id, "current_node_id": node, **kw}
 
@@ -50,6 +57,7 @@ def test_health():
 def test_openapi_lists_required_endpoints():
     paths = client.get("/openapi.json").json()["paths"]
     assert "/route/plan" in paths and "/dispatch/assign" in paths
+    assert "/hospital/select" in paths
 
 
 # ---- /route/plan ------------------------------------------------------------
@@ -230,3 +238,48 @@ def test_dispatch_validation_errors():
 def test_dispatch_size_caps():
     ambulances = [amb(i, 0) for i in range(201)]
     assert dispatch(ambulances, [inc(1, 12)]).status_code == 422
+
+
+def test_hospital_select_recommends_without_reserving_capacity():
+    hs = [
+        {"id": 1, "node_id": 24, "name": "Far", "total_capacity": 4},
+        {"id": 2, "node_id": 11, "name": "Near", "total_capacity": 2},
+    ]
+    body = hospital_select(hs).json()
+    assert body["hospital_id"] == 2
+    assert body["route"]["path"] == [12, 11]
+    assert "No bed capacity was reserved" in body["explanation"]
+    assert "synthetic" in body["disclaimer"]
+
+
+def test_hospital_select_reports_full_incompatible_unreachable_and_empty():
+    hs = [
+        {"id": 1, "node_id": 11, "name": "Full", "total_capacity": 1,
+         "occupied_capacity": 1},
+        {"id": 2, "node_id": 24, "name": "Trauma", "total_capacity": 2,
+         "supported_categories": ["TRAUMA"]},
+    ]
+    body = hospital_select(hs, capability="GENERAL").json()
+    assert body["hospital_id"] is None and body["route"] is None
+    assert [c["note"] for c in body["candidates"]] == [
+        "rejected: no available capacity", "rejected: lacks general capability",
+    ]
+    unreachable = city_payload()
+    for road in unreachable["roads"]:
+        if road["from_node"] == 12:
+            road["is_blocked"] = True
+    body = hospital_select([
+        {"id": 3, "node_id": 11, "name": "Cut off", "total_capacity": 1}
+    ], payload=unreachable).json()
+    assert body["hospital_id"] is None
+    assert body["candidates"][0]["note"] == "rejected: no route with current closures"
+    assert hospital_select([]).json()["candidates"] == []
+
+
+def test_hospital_select_validation_errors():
+    good = {"id": 1, "node_id": 11, "name": "H", "total_capacity": 2}
+    assert hospital_select([good, dict(good)]).json()["error"] == "duplicate_id"
+    bad_node = {**good, "node_id": 999}
+    assert hospital_select([bad_node]).json()["error"] == "unknown_node"
+    assert hospital_select([{**good, "occupied_capacity": 3}]).json()["error"] == "invalid_request"
+    assert hospital_select([good], from_node=999).json()["error"] == "unknown_node"

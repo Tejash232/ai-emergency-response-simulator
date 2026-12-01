@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 from app.algorithms.assignment import dispatch_optimal
-from app.algorithms.astar import RouteStep
+from app.algorithms.astar import RouteStep, astar
 from app.algorithms.baselines import dispatch_nearest, dispatch_random
 from app.algorithms.dispatch import apply_decisions, dispatch_baseline
 from app.algorithms.hospital import release_bed, reserve_bed, select_hospital
@@ -23,7 +23,7 @@ from app.models.entities import (
     Ambulance, AmbulanceStatus, Capability, Hospital, Incident, IncidentStatus, Severity,
 )
 from app.simulation.events import SimEvent
-from app.simulation.scenario import IncidentGenerator, TrafficModel
+from app.simulation.scenario import IncidentGenerator, TrafficModel, generate_surge
 
 EPS = 1e-9
 POLICIES = ("baseline", "optimal", "nearest", "random")
@@ -40,12 +40,24 @@ class SimulationConfig:
     patient_stay_min: float = 60.0
     incident_timeout_ticks: int = 30
     policy: str = "baseline"
+    surge_incident_count: int = 0
+    surge_arrival_tick: int = 0
+    surge_arrival_window_ticks: int = 1
+    surge_severity_weights: tuple[int, int, int, int] = (4, 3, 2, 1)
 
     def __post_init__(self) -> None:
         if self.policy not in POLICIES:
             raise ValueError(f"policy must be one of {POLICIES}")
         if self.tick_minutes <= 0:
             raise ValueError("tick_minutes must be positive")
+        if self.surge_incident_count < 0 or self.surge_arrival_tick < 0:
+            raise ValueError("surge count and arrival tick must be non-negative")
+        if self.surge_arrival_window_ticks < 1:
+            raise ValueError("surge_arrival_window_ticks must be at least 1")
+        if len(self.surge_severity_weights) != len(Severity) or any(
+            w < 0 for w in self.surge_severity_weights
+        ) or (self.surge_incident_count and not any(self.surge_severity_weights)):
+            raise ValueError("surge_severity_weights must contain four non-negative values and a positive sum")
         for p in (self.incident_probability, self.traffic_change_probability):
             if not 0.0 <= p <= 1.0:
                 raise ValueError("probabilities must be between 0 and 1")
@@ -69,6 +81,8 @@ class Mission:
     step_left: float = 0.0  # minutes left on the current road step
     timer_left: float = 0.0  # minutes left on scene / handover
     hospital_id: int | None = None
+    route_revision: int = 0
+    route_unreachable: bool = False
 
     def load_route(self, steps: list[RouteStep]) -> None:
         self.steps = list(steps)
@@ -98,6 +112,10 @@ class Simulation:
         self._amb = {a.id: a for a in ambulances}
         self._inc: dict[int, Incident] = {}
         self._next_incident_id = 1
+        self._surge = generate_surge(
+            [n.id for n in city.nodes], self.config.seed + 17,
+            self.config.surge_incident_count, self.config.surge_severity_weights,
+        )
         self._discharges: list[tuple[float, int]] = []
         self._generator = IncidentGenerator(
             [n.id for n in city.nodes], self.config.seed, self.config.incident_probability)
@@ -129,6 +147,12 @@ class Simulation:
         spec = self._generator.maybe_create()
         if spec is not None:
             self.add_incident(spec.node_id, spec.severity, spec.capability)
+        surge_tick = self.tick - self.config.surge_arrival_tick
+        if 0 <= surge_tick < self.config.surge_arrival_window_ticks and self._surge:
+            start = self.config.surge_incident_count * surge_tick // self.config.surge_arrival_window_ticks
+            end = self.config.surge_incident_count * (surge_tick + 1) // self.config.surge_arrival_window_ticks
+            for surge_spec in self._surge[start:end]:
+                self.add_incident(surge_spec.node_id, surge_spec.severity, surge_spec.capability)
         change = self._traffic.maybe_change(self.city)
         if change is not None:
             self._log("traffic_changed", change[0], f"road {change[0]} traffic factor {change[1]}")
@@ -189,6 +213,7 @@ class Simulation:
                 continue
             mission = Mission(d.ambulance_id, d.incident_id)
             mission.load_route(d.route.steps)
+            mission.route_revision = self.city.routing_revision
             self.missions[d.ambulance_id] = mission
             self._inc[d.incident_id].status = IncidentStatus.EN_ROUTE
             self._log("ambulance_dispatched", d.ambulance_id, d.explanation)
@@ -202,7 +227,11 @@ class Simulation:
         clock = self.time_min
         while True:
             if m.phase in (Phase.TO_INCIDENT, Phase.TO_HOSPITAL):
+                if self.city.routing_revision != m.route_revision and self._at_route_node(m):
+                    self._recalculate_route(m, amb, inc)
                 if m.step_index >= len(m.steps):
+                    if m.route_unreachable:
+                        return
                     self._arrive(m, amb, inc, clock)
                     continue
                 if budget <= EPS:
@@ -262,6 +291,7 @@ class Simulation:
         m.hospital_id = decision.hospital_id
         m.phase = Phase.TO_HOSPITAL
         m.load_route(decision.route.steps)
+        m.route_revision = self.city.routing_revision
         amb.status = AmbulanceStatus.TO_HOSPITAL
         inc.status = IncidentStatus.TRANSPORTING
         self._log("transport_started", amb.id, decision.explanation, clock)
@@ -273,3 +303,31 @@ class Simulation:
         inc.status = IncidentStatus.RESOLVED
         del self.missions[amb.id]
         self._log("incident_resolved", inc.id, f"ambulance {amb.id} available again", clock)
+
+    @staticmethod
+    def _at_route_node(m: Mission) -> bool:
+        if m.step_index >= len(m.steps):
+            return True
+        return m.step_left >= m.steps[m.step_index].minutes - EPS
+
+    def _recalculate_route(self, m: Mission, amb: Ambulance, inc: Incident) -> None:
+        """Replan at a node boundary; an in-progress road is completed with its original cost."""
+        destination = inc.node_id if m.phase == Phase.TO_INCIDENT else next(
+            h.node_id for h in self.hospitals if h.id == m.hospital_id
+        )
+        result = astar(self.city, amb.current_node_id, destination)
+        m.route_revision = self.city.routing_revision
+        if result.found:
+            m.load_route(result.steps)
+            m.route_unreachable = False
+            self._log("route_recalculated", amb.id,
+                      f"incident {inc.id}: route from node {amb.current_node_id} to {destination}, "
+                      f"{result.cost_min:.2f} min")
+        else:
+            m.steps = []
+            m.step_index = 0
+            m.step_left = 0.0
+            m.route_unreachable = True
+            self._log("route_unreachable", amb.id,
+                      f"incident {inc.id}: no route from node {amb.current_node_id} to {destination}; "
+                      "mission is waiting for road conditions to change")

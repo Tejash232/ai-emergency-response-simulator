@@ -44,6 +44,18 @@ def test_comparison_is_deterministic():
     assert a == b
 
 
+def test_same_seed_surge_comparison_uses_identical_config_and_is_repeatable():
+    kwargs = dict(surge_incident_count=5, surge_arrival_tick=2,
+                  surge_arrival_window_ticks=2, incident_probability=0.0,
+                  traffic_change_probability=0.0)
+    a = compare_policies(["baseline", "optimal"], [9], ticks=30, **kwargs)
+    b = compare_policies(["baseline", "optimal"], [9], ticks=30, **kwargs)
+    assert a.runs == b.runs
+    assert a.stats == b.stats
+    assert a.stats["baseline"]["unserved"].n == 1
+    assert a.stats["optimal"]["p95_response_min"].n == 1
+
+
 def test_a_policy_row_does_not_depend_on_the_other_policies():
     full = compare_policies(POLICIES, range(3), ticks=60)
     alone = compare_policies(["baseline"], range(3), ticks=60)
@@ -72,6 +84,13 @@ def test_format_report_is_labelled():
         assert name in text
     assert "Paired against 'baseline'" in text
     assert "served" in text and "unserved sev" in text
+
+
+def test_empty_seed_report_formats_without_misleading_statistics():
+    report = compare_policies(["baseline"], [], ticks=10)
+    output = format_report(report)
+    assert "0 seeds (none)" in output
+    assert "n/a" in output
 
 
 def test_cli_runs_and_validates_arguments(capsys):

@@ -7,12 +7,14 @@ from fastapi import APIRouter
 from app.algorithms.assignment import dispatch_optimal
 from app.algorithms.astar import astar
 from app.algorithms.dispatch import dispatch_baseline
-from app.api.converters import build_city, decision_out, steps_out
+from app.algorithms.hospital import select_hospital
+from app.api.converters import build_city, decision_out, route_out, steps_out
 from app.api.errors import ApiError
 from app.api.schemas import (
-    DispatchRequest, DispatchResponse, HealthResponse, RoutePlanRequest, RoutePlanResponse,
+    DispatchRequest, DispatchResponse, HealthResponse, HospitalCandidateOut,
+    HospitalSelectRequest, HospitalSelectResponse, RoutePlanRequest, RoutePlanResponse,
 )
-from app.models.entities import Ambulance, Incident
+from app.models.entities import Ambulance, Hospital, Incident
 
 router = APIRouter()
 
@@ -69,4 +71,34 @@ def assign_dispatch(req: DispatchRequest) -> DispatchResponse:
         policy=req.policy,
         current_tick=req.current_tick,
         decisions=[decision_out(d) for d in decisions],
+    )
+
+
+@router.post("/hospital/select", response_model=HospitalSelectResponse)
+def recommend_hospital(req: HospitalSelectRequest) -> HospitalSelectResponse:
+    """Return a stateless recommendation; this endpoint never reserves a bed."""
+    city = build_city(req.city)
+    node_ids = {n.id for n in req.city.nodes}
+    if req.from_node not in node_ids:
+        raise ApiError("unknown_node", f"unknown source node {req.from_node}")
+    ids = [h.id for h in req.hospitals]
+    if len(ids) != len(set(ids)):
+        raise ApiError("duplicate_id", "duplicate hospital ids in request")
+    for hospital in req.hospitals:
+        if hospital.node_id not in node_ids:
+            raise ApiError("unknown_node", f"hospital {hospital.id} is at unknown node {hospital.node_id}")
+    hospitals = [Hospital(
+        h.id, h.node_id, h.name, h.total_capacity, h.occupied_capacity,
+        frozenset(h.supported_categories),
+    ) for h in req.hospitals]
+    decision = select_hospital(city, req.from_node, req.required_capability, hospitals)
+    route = decision.route
+    return HospitalSelectResponse(
+        hospital_id=decision.hospital_id,
+        travel_time_min=decision.travel_time_min,
+        route=route_out(route) if route is not None and route.found else None,
+        candidates=[HospitalCandidateOut(
+            hospital_id=c.hospital_id, travel_time_min=c.travel_time_min, note=c.note,
+        ) for c in decision.candidates],
+        explanation=decision.explanation + " No bed capacity was reserved.",
     )
