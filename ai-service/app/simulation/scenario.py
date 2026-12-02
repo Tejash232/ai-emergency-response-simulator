@@ -27,9 +27,9 @@ def default_hospitals() -> list[Hospital]:
     """Three synthetic hospitals with different capabilities and capacities."""
     both = frozenset({Capability.GENERAL, Capability.TRAUMA})
     return [
-        Hospital(1, 6, "Synthetic Central", 5, 0, both),
-        Hospital(2, 18, "Synthetic South", 4, 0, both),
-        Hospital(3, 10, "Synthetic West Clinic", 3, 0, frozenset({Capability.GENERAL})),
+        Hospital(1, 6, "District Hospital", 5, 0, both),
+        Hospital(2, 18, "Muradnagar Hospital", 4, 0, both),
+        Hospital(3, 10, "ITS Clinic", 3, 0, frozenset({Capability.GENERAL})),
     ]
 
 

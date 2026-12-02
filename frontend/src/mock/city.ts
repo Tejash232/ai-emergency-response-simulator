@@ -64,8 +64,8 @@ export function defaultFleet(): Ambulance[] {
 
 export function defaultHospitals(): Hospital[] {
   return [
-    { id: 1, node_id: 6, name: 'Synthetic Central', total_capacity: 5, occupied_capacity: 0, supported_categories: ['general', 'trauma'] },
-    { id: 2, node_id: 18, name: 'Synthetic South', total_capacity: 4, occupied_capacity: 0, supported_categories: ['general', 'trauma'] },
-    { id: 3, node_id: 10, name: 'Synthetic West Clinic', total_capacity: 3, occupied_capacity: 0, supported_categories: ['general'] },
+    { id: 1, node_id: 6, name: 'District Hospital', total_capacity: 5, occupied_capacity: 0, supported_categories: ['general', 'trauma'] },
+    { id: 2, node_id: 18, name: 'Muradnagar Hospital', total_capacity: 4, occupied_capacity: 0, supported_categories: ['general', 'trauma'] },
+    { id: 3, node_id: 10, name: 'ITS Clinic', total_capacity: 3, occupied_capacity: 0, supported_categories: ['general'] },
   ];
 }
